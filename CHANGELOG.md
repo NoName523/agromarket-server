@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.1.0] - 2026-12-04
+
+### Added
+- Transactional purchase orders and order items with inventory locking and stock decrement.
+- Buyer order history and cancellation; farmer incoming orders.
+- UUID idempotency keys for safe checkout retries.
+- Ordered SQL migration runner and `schema_migrations` history.
+
+### Changed
+- Production schema now includes migrations 013 and 014; the legacy `public.orders` request table is preserved.
+
+### Fixed
+- Duplicate checkout retries return the existing order without decrementing inventory twice.
+- PostgreSQL CHECK and foreign-key errors are converted to safe client responses.
+
+
 All notable changes to this project are documented in this file. This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [1.0.0] - 2026-11-15
