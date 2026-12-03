@@ -4,6 +4,7 @@ import { assertSafeMigrationTarget } from '../db/migration-target.js';
 
 const neonUrl = 'postgresql://ep-example.us-east-2.aws.neon.tech/agromarket?sslmode=require';
 const confirmation = 'I_ACKNOWLEDGE_PRODUCTION_SCHEMA_MIGRATION';
+const productionTarget = { expectedHost: 'ep-example.us-east-2.aws.neon.tech', expectedDatabase: 'agromarket' };
 
 test('migration target guard permits Neon only with explicit production confirmation', () => {
   assert.equal(assertSafeMigrationTarget({
@@ -11,7 +12,26 @@ test('migration target guard permits Neon only with explicit production confirma
     nodeEnv: 'production',
     command: 'db:migrate',
     confirmation,
+    ...productionTarget,
   }), 'agromarket');
+});
+
+test('rejects ambiguous URLs and connection parameter overrides before connecting', () => {
+  for (const databaseUrl of [
+    'postgresql://localhost:5432/agromarket_test?host=example.neon.tech',
+    'postgresql://localhost:5432/agromarket_test?port=5433',
+    'postgresql://localhost:5432/agromarket_test?hostaddr=192.0.2.1',
+    'postgresql://localhost:5432/agromarket_test?database=other',
+    'postgresql://localhost,example.neon.tech:5432/agromarket_test',
+    'postgresql://localhost:5433/agromarket_test',
+    'postgresql://localhost:5432/other',
+  ]) assert.throws(() => assertSafeMigrationTarget({ databaseUrl, nodeEnv: 'test' }));
+  assert.throws(() => assertSafeMigrationTarget({ databaseUrl: neonUrl, nodeEnv: 'production',
+    command: 'db:migrate', confirmation, ...productionTarget, expectedDatabase: 'wrong' }));
+  assert.throws(() => assertSafeMigrationTarget({ databaseUrl: neonUrl, nodeEnv: 'production',
+    command: 'db:migrate', ...productionTarget }));
+  assert.throws(() => assertSafeMigrationTarget({ databaseUrl: neonUrl.replace('?sslmode=require', ''),
+    nodeEnv: 'production', command: 'db:migrate', confirmation, ...productionTarget }));
 });
 
 test('migration target guard rejects Neon without production confirmation', () => {

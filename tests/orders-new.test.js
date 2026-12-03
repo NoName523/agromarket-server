@@ -165,4 +165,53 @@ describe('Orders checkout', () => {
       lock.release();
     }
   }, 15000);
+
+  it('deduplicates sequential and concurrent requests, isolates buyers and accepts legacy clients', async () => {
+    await pool.query('UPDATE public.products SET stock=20 WHERE id=$1', [product]);
+    const key = randomUUID();
+    const send = (user, idempotencyKey) => {
+      const req = request(app).post('/api/orders').set('Authorization', auth(user, 'user'));
+      if (idempotencyKey !== undefined) req.set('Idempotency-Key', idempotencyKey);
+      return req.send(payload([{ productId: product, quantity: 1 }]));
+    };
+    const first = await send(buyer, key);
+    const repeat = await send(buyer, key);
+    expect([first.status, repeat.status]).toEqual([201, 200]);
+    expect(repeat.body.id).toBe(first.body.id);
+    expect((await pool.query('SELECT stock FROM public.products WHERE id=$1', [product])).rows[0].stock).toBe(19);
+    const concurrentKey = randomUUID();
+    const lock = await pool.connect();
+    let concurrent;
+    try {
+      await lock.query('BEGIN');
+      await lock.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [`purchase-order:${buyer}:${concurrentKey}`]);
+      const requests = [send(buyer, concurrentKey).then(r => r), send(buyer, concurrentKey).then(r => r)];
+      let waiting = 0;
+      const deadline = Date.now() + 5000;
+      while (waiting < 2 && Date.now() < deadline) {
+        await lock.query('SELECT pg_stat_clear_snapshot()');
+        const { rows } = await lock.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE 'SELECT pg_advisory_xact_lock(hashtextextended%'");
+        waiting = rows[0].n;
+        if (waiting < 2) await new Promise(resolve => setTimeout(resolve, 25));
+      }
+      await lock.query('COMMIT');
+      concurrent = await Promise.all(requests);
+      expect(waiting).toBe(2);
+    } finally {
+      await lock.query('ROLLBACK').catch(() => {});
+      lock.release();
+    }
+    expect(concurrent.map(r => r.status).sort()).toEqual([200, 201]);
+    expect(concurrent[0].body.id).toBe(concurrent[1].body.id);
+    const different = await send(buyer, randomUUID());
+    expect(different.status).toBe(201);
+    expect(different.body.id).not.toBe(first.body.id);
+    const otherBuyer = await send(other, key);
+    expect(otherBuyer.status).toBe(201);
+    expect(otherBuyer.body.id).not.toBe(first.body.id);
+    expect((await send(other, key)).body.id).toBe(otherBuyer.body.id);
+    expect((await send(buyer)).status).toBe(201);
+    expect((await send(buyer, 'not-a-uuid')).status).toBe(400);
+    expect((await pool.query('SELECT stock FROM public.products WHERE id=$1', [product])).rows[0].stock).toBe(15);
+  }, 15000);
 });

@@ -1,7 +1,11 @@
 import 'dotenv/config';
 import bcrypt from 'bcryptjs';
+import pg from 'pg';
 import { pool } from './pool.js';
 import { assertSafeMigrationTarget } from './migration-target.js';
+import { ordersMigrationConfig, assertOrdersMigrationTarget } from './migrate-orders.js';
+import { trackProductionChannelBinding, assertProductionChannelBinding } from './migrate-production-farmer-role.js';
+import { runMigrations } from './migration-runner.js';
 
 const statements = [
   `CREATE TABLE IF NOT EXISTS public.login_attempts (
@@ -54,9 +58,23 @@ const legacyOrders = `CREATE TABLE IF NOT EXISTS public.orders (
   )`;
 
 let client;
+let productionClient = false;
 try {
   const database = assertSafeMigrationTarget({ databaseUrl: process.env.DATABASE_URL });
-  client = await pool.connect();
+  if (process.env.NODE_ENV === 'production') {
+    const options = { mode: 'production', nodeEnv: process.env.NODE_ENV, databaseUrl: process.env.DATABASE_URL,
+      confirmation: process.env.CONFIRM_PRODUCTION_ORDERS_MIGRATION,
+      expectedHost: process.env.EXPECTED_PRODUCTION_DB_HOST, expectedDatabase: process.env.EXPECTED_PRODUCTION_DB_NAME };
+    const config = ordersMigrationConfig(options);
+    client = new pg.Client(config);
+    productionClient = true;
+    const channelBound = trackProductionChannelBinding(client);
+    await client.connect();
+    assertProductionChannelBinding(channelBound(), config.enableChannelBinding);
+    await assertOrdersMigrationTarget(client, options, config);
+  } else {
+    client = await pool.connect();
+  }
   const { rows } = await client.query('SELECT current_database() AS name');
   if (rows[0]?.name !== database) throw new Error('Connected database differs from the validated target.');
   await client.query('BEGIN');
@@ -66,7 +84,7 @@ try {
   await client.query(legacyOrders);
   const email = process.env.ADMIN_EMAIL?.trim().toLowerCase();
   const password = process.env.ADMIN_PASSWORD;
-  if (email && password) {
+  if (process.env.NODE_ENV !== 'production' && email && password) {
     const passwordHash = await bcrypt.hash(password, 10);
     await client.query(
       `INSERT INTO users (name, email, password_hash, role)
@@ -75,12 +93,14 @@ try {
     );
   }
   await client.query('COMMIT');
+  await runMigrations(client);
   console.log(`Database migration completed for ${database}.`);
 } catch (error) {
   if (client) await client.query('ROLLBACK').catch(() => {});
-  console.error(error.message || 'Database migration failed.');
+  console.error('Database migration failed. Check target, schema and permissions.');
   process.exitCode = 1;
 } finally {
-  client?.release();
+  if (productionClient) await client?.end().catch(() => {});
+  else client?.release();
   await pool.end();
 }

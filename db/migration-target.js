@@ -1,3 +1,5 @@
+import pg from 'pg';
+
 const PRODUCTION_CONFIRMATION = 'I_ACKNOWLEDGE_PRODUCTION_SCHEMA_MIGRATION';
 
 export function assertSafeMigrationTarget({
@@ -5,16 +7,32 @@ export function assertSafeMigrationTarget({
   nodeEnv = process.env.NODE_ENV,
   command = process.env.npm_lifecycle_event,
   confirmation = process.env.CONFIRM_NEON_PRODUCTION_MIGRATION,
+  expectedHost = process.env.EXPECTED_PRODUCTION_DB_HOST,
+  expectedDatabase = process.env.EXPECTED_PRODUCTION_DB_NAME,
 }) {
   if (!databaseUrl) throw new Error('DATABASE_URL is required.');
 
   const url = new URL(databaseUrl);
   const database = decodeURIComponent(url.pathname.slice(1));
   const hostname = url.hostname.toLowerCase();
+  const parameters = new pg.Client({ connectionString: databaseUrl }).connectionParameters;
+  const entries = [...url.searchParams.entries()];
+  const validQuery = entries.every(([key, value]) =>
+    (key === 'sslmode' && ['require', 'verify-full'].includes(value)) ||
+    (key === 'channel_binding' && value === 'require')) &&
+    new Set(entries.map(([key]) => key)).size === entries.length;
+  if (!['postgres:', 'postgresql:'].includes(url.protocol) || !hostname || hostname.includes(',') ||
+      !database || url.hash || !validQuery || Number(url.port || 5432) !== 5432 ||
+      parameters.host?.toLowerCase() !== hostname.replace(/^\[|\]$/g, '') ||
+      Number(parameters.port) !== 5432 || parameters.database !== database) {
+    throw new Error('Invalid or ambiguous PostgreSQL migration target.');
+  }
 
   if (nodeEnv === 'production') {
     const neonHost = hostname.endsWith('.neon.tech') && hostname.length > '.neon.tech'.length;
-    if (command !== 'db:migrate' || !neonHost || confirmation !== PRODUCTION_CONFIRMATION) {
+    if (command !== 'db:migrate' || !neonHost || confirmation !== PRODUCTION_CONFIRMATION ||
+        typeof expectedHost !== 'string' || hostname !== expectedHost.toLowerCase() ||
+        !expectedDatabase || database !== expectedDatabase || !url.searchParams.has('sslmode')) {
       throw new Error('Production Neon migrations require npm run db:migrate and CONFIRM_NEON_PRODUCTION_MIGRATION=I_ACKNOWLEDGE_PRODUCTION_SCHEMA_MIGRATION.');
     }
     return database;

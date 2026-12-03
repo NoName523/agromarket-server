@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { pool } from '../db/pool.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
@@ -13,6 +14,11 @@ const checkout = z.object({
 });
 
 router.post('/', requireAuth, requireRole('user'), validate(checkout), async (req, res, next) => {
+  const suppliedKey = req.get('Idempotency-Key');
+  if (suppliedKey !== undefined && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(suppliedKey)) {
+    return res.status(400).json({ error: 'Invalid idempotency key' });
+  }
+  const key = (suppliedKey ?? randomUUID()).toLowerCase();
   const quantities = new Map();
   for (const item of req.body.items) {
     const quantity = (quantities.get(item.productId) || 0) + item.quantity;
@@ -26,6 +32,15 @@ router.post('/', requireAuth, requireRole('user'), validate(checkout), async (re
     client = await pool.connect();
     await client.query('BEGIN');
     transaction = true;
+    await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))',
+      [`purchase-order:${req.user.id}:${key}`]);
+    const existing = await client.query(
+      'SELECT * FROM public.purchase_orders WHERE user_id = $1 AND idempotency_key = $2', [req.user.id, key]);
+    if (existing.rows.length) {
+      await client.query('COMMIT');
+      transaction = false;
+      return res.status(200).json(existing.rows[0]);
+    }
     const ids = [...quantities.keys()].sort((a, b) => a - b);
     const { rows: products } = await client.query(
       'SELECT id, name, stock, price FROM public.products WHERE id = ANY($1::int[]) ORDER BY id FOR UPDATE',
@@ -52,8 +67,8 @@ router.post('/', requireAuth, requireRole('user'), validate(checkout), async (re
       return res.status(400).json({ error: 'Order total is too large' });
     }
     const { rows: [order] } = await client.query(
-      'INSERT INTO public.purchase_orders (user_id, address, total_price) VALUES ($1, $2, $3) RETURNING *',
-      [req.user.id, req.body.address, total.toString()],
+      'INSERT INTO public.purchase_orders (user_id, address, total_price, idempotency_key) VALUES ($1, $2, $3, $4) RETURNING *',
+      [req.user.id, req.body.address, total.toString(), key],
     );
     for (const product of products) {
       const quantity = quantities.get(product.id);
@@ -67,7 +82,17 @@ router.post('/', requireAuth, requireRole('user'), validate(checkout), async (re
     transaction = false;
     return res.status(201).json(order);
   } catch (error) {
-    if (transaction) await client.query('ROLLBACK').catch(() => {});
+    if (transaction) {
+      try { await client.query('ROLLBACK'); transaction = false; }
+      catch (rollbackError) { return next(rollbackError); }
+    }
+    if (error?.code === '23505' && error.constraint === 'purchase_orders_user_idempotency_key_unique') {
+      try {
+        const existing = await client.query(
+          'SELECT * FROM public.purchase_orders WHERE user_id = $1 AND idempotency_key = $2', [req.user.id, key]);
+        if (existing.rows.length) return res.status(200).json(existing.rows[0]);
+      } catch (lookupError) { return next(lookupError); }
+    }
     return next(error);
   } finally {
     client?.release();

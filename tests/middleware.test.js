@@ -58,6 +58,16 @@ describe('requireAuth', () => {
 });
 
 describe('errorHandler in production', () => {
+  it.each([['23514', 409], ['23503', 400]])('sanitizes PostgreSQL %s', (code, status) => {
+    const response = mockResponse();
+    const error = Object.assign(new Error('SELECT secret FROM private_table'), {
+      code, table: 'private_table', constraint: 'secret_constraint', detail: 'private_table SQL',
+    });
+    errorHandler(error, {}, response, vi.fn());
+    expect(response.status).toHaveBeenCalledWith(status);
+    const json = JSON.stringify(response.json.mock.calls[0][0]);
+    expect(json).not.toMatch(/SELECT|private_table|secret_constraint|SQL/i);
+  });
   it('preserves a clear 400 client error message', () => {
     const response = mockResponse();
     const previous = process.env.NODE_ENV;
