@@ -40,8 +40,8 @@ try {
     const unit = product.unit ?? (inferredUnit === 'РєРі' ? 'кг' : inferredUnit === 'Р»' ? 'л' : inferredUnit);
     if (!unit) throw new Error(`Missing unit for test product ${product.id}`);
     await client.query(
-      `INSERT INTO products (name, category, price, unit, image)
-       VALUES ($1, $2, $3, $4, $5)`,
+      `INSERT INTO products (name, category, price, unit, image, stock)
+       VALUES ($1, $2, $3, $4, $5, 20)`,
       [product.name, product.category ?? null, Number(product.price),
         unit, product.image ?? null],
     );
