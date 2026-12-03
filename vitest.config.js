@@ -11,6 +11,7 @@ export default defineConfig({
       'tests/categories.test.js',
       'tests/health.test.js',
       'tests/middleware.test.js',
+      'tests/migration-runner.test.js',
       'tests/orders-my.test.js',
       'tests/orders-new.test.js',
       'tests/products.test.js',

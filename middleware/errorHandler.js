@@ -8,6 +8,7 @@ const PG_CLIENT_ERRORS = new Map([
 export function errorHandler(err, req, res, next) {
   if (res.headersSent) return next(err);
   if (err?.code === '23505') return res.status(409).json({ error: 'Запись с таким значением уже существует' });
+  if (err?.code === '23514') return res.status(409).json({ error: 'Значение не проходит проверку в БД' });
   const pgMessage = PG_CLIENT_ERRORS.get(err?.code);
   if (pgMessage) return res.status(400).json({ error: pgMessage });
   if (err?.type === 'entity.parse.failed' && err.status === 400) {
