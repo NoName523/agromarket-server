@@ -65,7 +65,7 @@ beforeAll(async () => {
     }
     if (sql.includes('INSERT INTO public.products')) {
       return { rows: [{ id: 1, name: values[0], category: values[1], price: values[2],
-        unit: values[3], image: values[4] }] };
+        unit: values[3], image: values[4], stock: values[5], farmer_id: values[6] }] };
     }
     if (sql.includes('DELETE FROM public.products')) return { rowCount: 1 };
     if (sql.includes('SELECT o.*, p.name AS product_name')) return { rows: [] };
@@ -137,7 +137,7 @@ describe('request validation', () => {
     expect(badId.status).toBe(400);
     expect(badId.body.details[0]).toMatchObject({ field: 'id' });
 
-    const emptyPatch = await remoteRequest(request(app).patch('/api/orders/1'))
+    const emptyPatch = await remoteRequest(request(app).patch('/api/order-requests/1'))
       .set('Authorization', adminAuth).send({});
     expect(emptyPatch.status).toBe(400);
     expect(emptyPatch.body.details[0]).toMatchObject({ field: 'status' });
@@ -149,7 +149,7 @@ describe('request validation', () => {
   });
 
   it('rejects JSON bodies larger than 16kb with HTTP 413', async () => {
-    const response = await remoteRequest(request(app).post('/api/orders'))
+    const response = await remoteRequest(request(app).post('/api/order-requests'))
       .set('Content-Type', 'application/json')
       .send({ comment: 'x'.repeat(17 * 1024) });
     expect(response.status).toBe(413);
@@ -196,10 +196,10 @@ describe('farmer role access boundaries', () => {
   it('allows a farmer to create a product', async () => {
     const response = await remoteRequest(request(app).post('/api/products'))
       .set('Authorization', farmerAuth)
-      .send({ name: 'Farmer product', price: 500, unit: 'kg' });
+      .send({ name: 'Farmer product', price: 500, unit: 'kg', stock: '7', farmer_id: 999 });
 
     expect(response.status).toBe(201);
-    expect(response.body).toMatchObject({ id: 1, name: 'Farmer product', price: 500 });
+    expect(response.body).toMatchObject({ id: 1, name: 'Farmer product', price: 500, stock: 7, farmer_id: 3 });
   });
 
   it.each([
@@ -215,9 +215,9 @@ describe('farmer role access boundaries', () => {
   });
 
   it('does not give a farmer administrative order permissions', async () => {
-    const list = await remoteRequest(request(app).get('/api/orders'))
+    const list = await remoteRequest(request(app).get('/api/order-requests'))
       .set('Authorization', farmerAuth);
-    const update = await remoteRequest(request(app).patch('/api/orders/1'))
+    const update = await remoteRequest(request(app).patch('/api/order-requests/1'))
       .set('Authorization', farmerAuth)
       .send({ status: 'processing' });
 
@@ -237,13 +237,14 @@ describe('farmer role access boundaries', () => {
       .send({ price: 300 });
     const deleted = await remoteRequest(request(app).delete('/api/products/1'))
       .set('Authorization', adminAuth);
-    const orders = await remoteRequest(request(app).get('/api/orders'))
+    const orders = await remoteRequest(request(app).get('/api/order-requests'))
       .set('Authorization', adminAuth);
-    const updatedOrder = await remoteRequest(request(app).patch('/api/orders/1'))
+    const updatedOrder = await remoteRequest(request(app).patch('/api/order-requests/1'))
       .set('Authorization', adminAuth)
       .send({ status: 'processing' });
 
     expect(created.status).toBe(201);
+    expect(created.body).toMatchObject({ stock: 0, farmer_id: 1 });
     expect(updated.status).toBe(200);
     expect(patched.status).toBe(200);
     expect(deleted.status).toBe(204);

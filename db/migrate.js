@@ -39,7 +39,10 @@ const statements = [
       CHECK (role IN ('user', 'admin')),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
   )`,
-  `CREATE TABLE IF NOT EXISTS orders (
+];
+
+// The legacy requests table remains available under its original name.
+const legacyOrders = `CREATE TABLE IF NOT EXISTS public.orders (
     id SERIAL PRIMARY KEY,
     product_id INTEGER REFERENCES products(id) ON DELETE SET NULL,
     user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
@@ -48,8 +51,7 @@ const statements = [
     status TEXT NOT NULL DEFAULT 'new'
       CHECK (status IN ('new', 'processing', 'done', 'cancelled')),
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-  )`,
-];
+  )`;
 
 let client;
 try {
@@ -58,7 +60,10 @@ try {
   const { rows } = await client.query('SELECT current_database() AS name');
   if (rows[0]?.name !== database) throw new Error('Connected database differs from the validated target.');
   await client.query('BEGIN');
+  await client.query('SET LOCAL search_path TO public');
+  await client.query('SELECT pg_advisory_xact_lock(130013)');
   for (const statement of statements) await client.query(statement);
+  await client.query(legacyOrders);
   const email = process.env.ADMIN_EMAIL?.trim().toLowerCase();
   const password = process.env.ADMIN_PASSWORD;
   if (email && password) {
