@@ -1081,11 +1081,11 @@ Backend рассчитывает цену и сумму по данным Postgr
 13. **Какую фичу выбрать для итогового проекта?** Предложен кабинет фермера с аналитикой продаж: [issue #28](https://github.com/NoName523/agromarket-server/issues/28). Критерии приёмки и план разделения backend/frontend находятся в issue.
 14. **Использовался ли ИИ?** Да, как помощник для анализа кода, подготовки/уточнения тестов и диагностики. Решения сверялись с исходниками, тестами, GitHub Actions и состоянием production.
 
-### Production — состояние на 2026-12-04
+### Production
 
-Миграции 013 и 014 применены к Neon production и записаны в `schema_migrations`. Контрольная проверка подтвердила сохранение одной записи в `purchase_orders`, одной в `order_items` и одной старой заявки в `orders`; пустых/повторяющихся UUID, отрицательных остатков и некорректных позиций не обнаружено. Backend PR #27 и frontend PR #23 объединены. Backend GitHub Actions успешно выполнил `npm test`, Render deploy и production verification. Frontend Actions успешно выполнил lint, тесты и build; Vercel commit status — success.
+Миграции 013 и 014 применены к Neon production и отражены в `schema_migrations`. Проверка подтвердила наличие полей складских остатков, связей товаров с фермерами, таблиц заказов и UUID-ключей идемпотентности. Существующая таблица заявок `public.orders` сохранена; старый поток заявок продолжает использовать отдельный маршрут `/api/order-requests`.
 
-До применения 014 создана резервная ветка и ручной snapshot Neon `before-v1.1.0-bonus14`. На бесплатном тарифе включить для ветки protection не удалось из-за лимита защищённых веток.
+Backend и frontend опубликованы из `main`: backend CI выполнил тесты, Render deployment и production verification; frontend CI выполнил lint, тесты и production build, а Vercel подтвердил успешную сборку. Созданы резервная ветка Neon и ручной snapshot `before-v1.1.0-bonus14` до применения миграции идемпотентности.
 
 ## Итоговый проект
 
