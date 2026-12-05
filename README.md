@@ -1087,6 +1087,3 @@ Backend рассчитывает цену и сумму по данным Postgr
 
 Backend и frontend опубликованы из `main`: backend CI выполнил тесты, Render deployment и production verification; frontend CI выполнил lint, тесты и production build, а Vercel подтвердил успешную сборку. Созданы резервная ветка Neon и ручной snapshot `before-v1.1.0-bonus14` до применения миграции идемпотентности.
 
-## Итоговый проект
-
-Предлагаемая следующая фича — аналитика продаж в кабинете фермера. План, критерии приёмки и API-черновик: [issue #28](https://github.com/NoName523/agromarket-server/issues/28).
